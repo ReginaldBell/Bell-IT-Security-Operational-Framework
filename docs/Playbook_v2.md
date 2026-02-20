@@ -6,7 +6,7 @@
 
 A Structured, Deterministic Diagnostic Framework
 
-| Version | v2.0 |
+| Version | v2.1 |
 | --- | --- |
 | Author | Reginald Bell |
 | Classification | Internal / Confidential |
@@ -58,6 +58,26 @@ All incidents and scenarios in this playbook are assigned a severity level that 
 | Medium | Single user affected with workaround available | 4 hours | DNS failure, printer issue, slow PC |
 | Low | Cosmetic or minor inconvenience | Next business day | Display issue, non-critical app lag |
 
+| Sev Level | Classification | Entry Criteria | Initial Response Timeline | Primary Owner | Required Stakeholders |
+| --- | --- | --- | --- | --- | --- |
+| Sev-1 | Critical Outage / Active Breach | Widespread service outage, ransomware, data exfiltration, unauthorized privileged access | 0-15 minutes | Incident Commander (Ops or SOC Lead) | Network Lead, SOC Lead, IT Manager, CISO, Legal/Compliance as needed |
+| Sev-2 | High Impact Security / Major Service Degradation | Multi-user impact, high-confidence threat indicator, cloud exposure without confirmed data loss | 15-60 minutes | Service Owner + Security Lead | IAM/Cloud Owner, Platform Team, Management |
+| Sev-3 | Controlled Operational Incident | Limited user impact, no confirmed compromise, workaround available | <4 hours | Assigned Engineer / Analyst | Team Lead, Service Owner |
+| Sev-4 | Minor / Cosmetic | Low business impact, no security risk, deferred fix acceptable | Next business day | Service Desk / Support | Team Lead (as needed) |
+
+## 1.4 Playbook Focus Model
+
+This playbook is intentionally dual-purpose and should be run in one of two tracks at incident intake:
+
+| Track | When to Use | Primary Goal | Required Outputs |
+| --- | --- | --- | --- |
+| IT Operations Track | Service degradation, endpoint/network/service reliability issues | Restore service with minimum-risk change | Root cause, remediation, preventive control |
+| Security Incident Track | Threat indicators, suspicious identity activity, confirmed or suspected compromise | Contain, eradicate, recover, preserve evidence | MITRE mapping, containment actions, eradication plan, evidence log |
+
+Track selection rule:
+- If any compromise indicator exists, default to Security Incident Track.
+- If no threat indicators exist, proceed with IT Operations Track and continue active security checks during diagnosis.
+
 # Section 2: Core Diagnostic Methodology
 
 ## 2.1 The Seven-Phase Diagnostic Flow
@@ -96,6 +116,19 @@ Use this checklist at the start of every incident before any commands are run:
 | 5 | Session | Session establishment | Session timeout, authentication session drop | netstat -an, application logs |
 | 6 | Presentation | Data encoding, encryption | TLS mismatch, certificate error, encoding issue | openssl, browser dev tools |
 | 7 | Application | End-user services | DNS failure, HTTP 5xx errors, auth failure | nslookup, curl, browser logs, SIEM |
+
+## 2.4 Scenario Authoring Contract
+
+Every scenario entry must contain these blocks to remain actionable and reviewable in Git:
+
+| Required Block | Minimum Content |
+| --- | --- |
+| Symptom -> OSI Layer Mapping | Symptom bullets tied to one or more likely OSI layers |
+| Diagnostic Tests | Ordered command/test sequence with expected healthy vs unhealthy outputs |
+| Likely Root Causes | 3-6 hypotheses ranked by probability or impact |
+| Remediation | Minimum-risk corrective actions with validation checks |
+| Prevention | Control changes that reduce recurrence probability |
+| Security Addendum (if applicable) | MITRE ATT&CK mapping + containment + eradication/recovery actions |
 
 # Section 3: Diagnostic Command Reference
 
@@ -141,6 +174,19 @@ Use this checklist at the start of every incident before any commands are run:
 | Test port connectivity | nc -zv <public_ip> <port> | Validates firewall and routing |
 | Check public IP assignment | az network public-ip show / aws ec2 describe-addresses | IP associated with correct resource |
 | View NACL rules (AWS) | aws ec2 describe-network-acls | Both inbound and outbound rules checked |
+
+## 3.4 Interpretation and Attack-Indicator Checks
+
+Use these quick checks during both tracks to avoid missing active compromise while troubleshooting:
+
+| Platform | Quick Check | Why It Matters | Escalate If |
+| --- | --- | --- | --- |
+| Windows | `Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625} -MaxEvents 20` | Detect brute-force or password spray signals | Bursts from same source, multiple targets, repeated lockouts |
+| Windows | `netstat -ano` then map PID in Task Manager | Identify suspicious outbound sessions and owning process | Unknown process maintains external persistent connections |
+| Linux | `ss -tupna` and `ps -ef` correlation | Links live sockets to running binaries | Untrusted binary with beacon-like outbound traffic |
+| Linux | `journalctl -p err -n 100` | Quickly surfaces service/auth failures and anomalies | Repeated auth failures or unexplained privileged activity |
+| Cloud | Azure Activity Log / AWS CloudTrail filter for IAM changes | Detect privilege escalation or policy tampering | New admin role grants, wildcard policies, unusual geography |
+| Cloud | Storage access logs and firewall flow logs | Detect data staging/exfiltration patterns | Large outbound transfers or unfamiliar destination ranges |
 
 # Section 4: Scenario Library - Networking & Infrastructure
 
@@ -315,6 +361,24 @@ Document and test VPN route injection after every network change. Use a VPN heal
 Unexplained CPU/disk spikes are a crypto-mining or malware indicator. Always run an EDR scan before assuming a benign cause. Investigate any process you cannot identify in Task Manager.
 
 # Section 5: Scenario Library - Security Incidents
+
+Security scenario standard:
+- Each security scenario includes symptom-to-layer mapping, root cause hypotheses, MITRE ATT&CK references, and concrete containment/eradication actions.
+- If evidence handling is required, preserve volatile artifacts before destructive remediation.
+- Where practical, annotate response steps with ATT&CK tags (for example, `[T1110]`) in case notes and tickets.
+
+| Scenario | Primary MITRE ATT&CK Mapping | Containment Actions | Eradication / Recovery Actions |
+| --- | --- | --- | --- |
+| 7: Account Lockout Flood | T1110, T1078 | Block offending source, force reset impacted identities, enforce MFA | Remove stale credentials/tasks, harden lockout policy, validate clean sign-ins |
+| 11: Cloud Security Group Blocking SSH | Misconfiguration with external exposure risk | Restrict source IP ranges, remove broad inbound allow rules | Apply least-privilege network policy and validate bastion-only administrative access |
+| 10: ARP Spoofing / MITM | T1557, T1557.002 | Isolate rogue host and affected segment, enforce switch protections | Rebuild trust state (ARP/cache), enable DAI/DHCP snooping, verify gateway integrity |
+| 12: Ransomware Indicator | T1486, T1566, T1078 | Isolate host immediately, disable lateral movement paths, activate IR bridge | Reimage affected hosts, restore from verified backups, rotate credentials, close initial vector |
+| 13: Phishing Investigation | T1566, T1566.001, T1566.002 | Quarantine message campaign, block sender/domain/IoCs, isolate clicked endpoints | Purge tenant-wide messages, reset credentials/tokens, tune detections and user controls |
+| 14: Data Exfiltration Indicator | T1071, T1048, T1041 | Block C2/destination, isolate source endpoint/workload, preserve packet/process evidence | Remove malware/persistence, rotate secrets, verify egress controls and DLP coverage |
+| 15: Unauthorized Admin Account | T1136, T1136.001, T1136.002 | Disable unauthorized accounts, revoke sessions/tokens, freeze high-risk changes | Reset privileged credentials, review admin path compromise, implement JIT/PIM controls |
+| 16: Public Storage Exposure | Cloud exposure + data access abuse patterns | Block public access at account and resource level, preserve access logs | Remove insecure policy/IaC, rotate exposed secrets, complete legal/compliance workflow |
+| 17: IAM Role Misuse | T1098 (account manipulation) | Revoke over-privileged roles and active tokens | Replace with least privilege, enforce CI/CD guardrails, add continuous IAM analyzer checks |
+| 18: MFA Fatigue | T1621 | Block login flow, revoke active sessions, reset account secrets | Move to phishing-resistant MFA, update conditional access, conduct user awareness follow-up |
 
 ### Scenario 7: Account Lockout Flood
 - **Layer/Domain:** Layer 7 / Identity
@@ -727,6 +791,23 @@ Use automated certificate management (ACM, Let's Encrypt with auto-renew, Azure 
 | Printer or single-device issue | Low | Desktop Support | Next business day |
 | RDP blocked to non-critical server | Low | Desktop / Server Support | 4 hr |
 
+## 8.1 Severity Criteria to Role Routing
+
+| Severity | Incident Type | Trigger Threshold | Command Cadence | Executive Notification |
+| --- | --- | --- | --- | --- |
+| Sev-1 (Critical) | Outage or confirmed compromise | Org-wide outage, confirmed active breach, regulated data exposure | Every 15 minutes | Required immediately |
+| Sev-2 (High) | Major degradation or high-confidence threat | Multi-team impact, privilege misuse, external exposure risk | Every 30-60 minutes | Required within 1 hour |
+| Sev-3 (Medium) | Localized incident | Single team/service impact with workaround | At milestone changes | Optional based on duration |
+| Sev-4 (Low) | Minor issue | Low business impact, no security implication | End-of-ticket summary | Not required |
+
+| Role | Sev-1 | Sev-2 | Sev-3 | Sev-4 |
+| --- | --- | --- | --- | --- |
+| Incident Commander | Required | Required | Optional | Optional |
+| SOC Lead | Required if security involved | Required if security involved | Consulted | Not required |
+| Service Owner | Required | Required | Required | Optional |
+| Legal / Compliance | Required for breach/exposure | Consulted for potential exposure | Not required | Not required |
+| Communications Lead | Required for business-wide impact | Consulted | Optional | Not required |
+
 # Section 9: Post-Incident Documentation Template
 
 Every resolved incident - regardless of severity - requires a completed post-incident record. This creates an audit trail, enables root cause analysis, and drives continuous improvement.
@@ -734,21 +815,31 @@ Every resolved incident - regardless of severity - requires a completed post-inc
 | Field | Content |
 | --- | --- |
 | Incident ID | [Auto-generated from ticketing system] |
+| Incident Type | IT Operations / Security Incident / Hybrid |
+| Detection Source | User report / Monitoring alert / SIEM / EDR / Cloud posture tool |
 | Date / Time Reported |  |
 | Date / Time Resolved |  |
 | Reported By |  |
 | Assigned Technician |  |
-| Severity Level | Critical / High / Medium / Low |
+| Incident Commander |  |
+| Severity Level | Sev-1 / Sev-2 / Sev-3 / Sev-4 |
 | Symptom Summary |  |
+| Symptom -> OSI Mapping |  |
 | OSI Layer(s) Affected |  |
 | MITRE ATT&CK Technique (if security) |  |
+| Timeline of Key Events (UTC) |  |
+| Containment Actions Taken |  |
+| Eradication Actions Taken |  |
+| Recovery Validation Tests |  |
 | Root Cause |  |
 | Diagnostic Commands Used |  |
 | Remediation Applied |  |
 | Business Impact |  |
 | Affected Systems / Users |  |
+| Evidence Collected / Artifact Locations |  |
 | Preventative Control Implemented |  |
 | Follow-Up Actions Required |  |
+| Lessons Learned |  |
 | Knowledge Base Article Created? | Yes / No |
 
 # Section 10: Versioning, Governance & Expansion Plan
@@ -759,12 +850,13 @@ Every resolved incident - regardless of severity - requires a completed post-inc
 | --- | --- | --- | --- |
 | v1.0 | Q4 2025 | Reginald Bell | 11 scenarios, OSI mapping, core framework |
 | v2.0 | February 2026 | Reginald Bell | 20 scenarios, MITRE ATT&CK mapping, cloud security, command cheat sheets, post-incident template, standards alignment |
+| v2.1 | February 2026 | Reginald Bell | Added dual-track operating model, Sev-1..Sev-4 routing criteria, security containment/eradication matrix, and expanded post-incident fields |
 | v3.0 (Planned) | Q2 2026 | Reginald Bell | Decision trees, visual diagnostic flowcharts, automated runbook integration |
 | v4.0 (Planned) | Q3 2026 | Reginald Bell | Lab replication steps, tabletop exercise scenarios, purple team exercises |
 
 ## 10.2 Review & Governance
 
-- This playbook is reviewed quarterly and after every Major Incident (Severity 1 or 2)
+- This playbook is reviewed quarterly and after every Major Incident (Sev-1 or Sev-2)
 - All revisions require approval by the primary author and security team lead
 - Additions must include: scenario header, diagnostic steps, MITRE mapping (if applicable), and preventative controls
 - Retired or superseded scenarios are archived in Appendix, not deleted
@@ -779,6 +871,6 @@ Every resolved incident - regardless of severity - requires a completed post-inc
 | v5.0 | SOAR playbook integration (Sentinel / Splunk SOAR) |
 | v5.0 | Metrics dashboard: MTTR by scenario category and severity |
 
-Bell IT & Security Troubleshooting Framework - v2.0
+Bell IT & Security Troubleshooting Framework - v2.1
 
 Internal Use Only | Reginald Bell | February 2026
